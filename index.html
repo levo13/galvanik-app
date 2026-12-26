@@ -39,11 +39,31 @@ ul{margin:0 0 10px;padding-left:18px;color:var(--muted);font-size:15px}
 img{display:block;width:140px;max-width:100%;border-radius:10px;margin:8px 0}
 img.big{width:100%}
 .hint{color:var(--muted);font-size:14px}
+.tabs{display:flex;gap:8px;margin-bottom:10px}
+.tabs button.on{background:#4a3718;border-color:var(--acc)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.btns>*{flex:1;min-width:120px;font-size:15px;padding:10px}
+.count{font-size:34px;font-weight:700;color:var(--acc);font-variant-numeric:tabular-nums;margin-top:8px}
+.count.over{color:#ff6a4d}
+input[type=text],input[type=search]{font:inherit;width:100%;color:var(--text);background:#121418;border:1px solid var(--line);border-radius:10px;padding:10px}
+.weigh{border-top:1px solid var(--line);padding:10px 0 0}
+.weigh label{display:block;font-size:15px;color:var(--muted);margin-bottom:8px}
+.result{font-size:16px}
+.result b{color:var(--acc)}
+details.sub{border-top:1px solid var(--line);padding:10px 0 2px}
+details.sub details{margin:8px 0 0 4px}
+summary{cursor:pointer;padding:4px 0}
+dl{margin:8px 0}
+dt{color:var(--muted);font-size:14px}
+dd{margin:0 0 8px}
+#alarm{position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);background:#c9552f;border-radius:14px;padding:14px;z-index:9;display:flex;gap:10px;align-items:center;justify-content:space-between}
 </style>
 </head>
 <body>
 <main>
   <h1>Galvanik Ablauf</h1>
+  <div class="tabs"><button id="tabPlan" class="on">Ablauf</button><button id="tabWiki">Wiki</button></div>
+  <div id="pagePlan">
   <div id="empty">
     <div class="card">
       <p>Noch kein Ablauf geladen.</p>
@@ -58,17 +78,186 @@ img.big{width:100%}
   <div id="head" hidden><div class="hint" id="count"></div><div class="progress"><i id="fill"></i></div></div>
   <div id="steps"></div>
   <details class="card">
-    <summary>Timer einrichten</summary>
+    <summary>iPhone-Timer einrichten</summary>
     <p class="hint">Die Timer-Knöpfe brauchen in der App „Kurzbefehle“ einen Kurzbefehl mit dem Namen <b>Galvanik Timer</b>: „Nummern aus Kurzbefehleingabe abrufen“, dann „Timer starten“ in Minuten.</p>
     <a class="btn" href="shortcuts://run-shortcut?name=Galvanik%20Timer&input=text&text=1">Test: 1 Minute</a>
   </details>
+  </div>
+  <div id="pageWiki" hidden>
+    <input id="search" type="search" placeholder="Suchen, z. B. Silber oder matt" aria-label="Wiki durchsuchen">
+    <div id="wiki"></div>
+    <p class="hint">Quellen: Anleitungen und Leitfaden von Tifoo; Silber-Stiftspannung: real-gold.de. Die Anleitung deiner Flasche geht vor.</p>
+  </div>
 </main>
+<div id="alarm" hidden role="alert"><span id="alarmText"></span><button id="alarmOk">OK</button></div>
 <script>
 "use strict";
 const KEY='galvanik-app';
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{ const e=document.createElement(tag); if(text!==undefined) e.textContent=text; if(cls) e.className=cls; return e; };
-let state=null; // {plan, done:{}, started:{}}
+let state=null; // {plan, done, started, timers, weights}
+let ticks=[];
+
+/* ---------- Daten aus dem Rechner ---------- */
+const E=(id,name,stift,anode,bad,ok,no,gefahr,info)=>({id,name,stift,anode,bad,ok,no,gefahr,info});
+const EL=[
+ E('cu','Kupfer sauer (Glanzkupfer)','2–3 V','Kupfer-Stabanode','1–1,5 V · 1–2 A/dm²','Metalle und Leitlack, die säurefest sind','Eisen, Stahl, Zink, Zinn, Chrom, Aluminium, Titan','Stark sauer (pH ca. 1). Handschuhe und Schutzbrille.','Glanz ist im Bad besser als mit dem Stift.'),
+ E('ni','Nickel','2–3 V, nicht höher','Nur Nickel-Anode','2–3 V · 1–1,5 A/dm²','Kupfer, Messing, Eisen, Stahl','Keine Angabe','Allergen, Hautkontakt vermeiden. Nichts für Teile mit Lebensmittelkontakt. Laut Tifoo nur für Gewerbekunden.','pH unter 5. Nach Pausen von Stunden vor der nächsten Schicht neu aktivieren.'),
+ E('ag','Silber','Ca. 2,7–3 V','Graphit, Edelstahl oder Silber','max. 1,5 V · max. 0,6 A/dm²','Kupfer, Messing, Nickel, Palladium, Gold','Eisen, Zinn, Blei ohne Zwischenschicht','Zusammensetzung im Sicherheitsdatenblatt nachlesen. Handschuhe und Brille.','Direkt auf Nickel erst an einem Teststück probieren, kann abplatzen.'),
+ E('aum','Gold Midas','4–6 V','Graphit oder Edelstahl','ca. 3 V · 0,5 A/dm²','Kupfer, Messing, Bronze, Silber, Gold, Neusilber (besser mit Nickel oder Palladium darunter)','Aluminium, Titan, Zink, Wolfram, Edelstahl','GIFTIG: enthält Kaliumdicyanoaurat. Nie mit Säure mischen (Blausäure). Verschlucken ist lebensgefährlich.','Für Stift neue, unbenutzte Pads nehmen. Nicht mit Gold Flash mischen.'),
+ E('auf','Gold Flash','7–10 V','Graphit oder platiniertes Titan','Nur dünne Vorvergoldung, siehe Anleitung','Edelstahl, Chrom','Keine Angabe','GIFTIG: cyanidhaltiger Goldkomplex. Nie mit Säure, nicht erhitzen, nur gut gelüftet, Handschuhe.','Als dünne Grundschicht auf Edelstahl gedacht.'),
+ E('auc','Gold Chamäleon','Nicht für den Stift','Edelstahl (im Bad)','ca. 3 V · 0,3 A/dm²','Kupfer, Messing, Bronze, Silber, Gold, Neusilber','Aluminium, Titan, Zink, Wolfram, Edelstahl','GIFTIG: enthält Kaliumgoldcyanid. Nie mit Säure mischen.','Nur Badgalvanik.'),
+ E('pd','Palladium','3–4,5 V (GalvanoPEN ca. 7 V)','Graphit, Edelstahl oder platiniertes Titan','ca. 2,5 V · 0,1 A/dm²','Kupfer, Silber, Messing, Zinkdruckguss','Aluminium','Laut Tifoo unbedenklich. Trotzdem Handschuhe und Brille.','Macht selbst keinen Glanz: Untergrund vorher polieren. Gute Sperrschicht.'),
+ E('cr','Chrom','6–10 V · ca. 2–3 A','NUR Nickel-Stabanode','Im Bad nicht empfohlen','Nickel (ideal), Kupfer, Messing, Bronze, Silber, Gold, Neusilber','Aluminium, Titan, Zink, Wolfram','Chrom(III). Graphitanode setzt Chlorgas frei. Handschuhe und Brille.','Ergibt eine Chrom-Nickel-Schicht. Kreisend arbeiten, am Anfang kurz verweilen.'),
+ E('zn','Zink','Keine feste Spannung: Spannung auf, Strom langsam hochdrehen','Nur Zink-Anode','2,5 A/dm²','Eisen, Stahl','Keine Angabe','Andere Anoden erzeugen Chlor. Handschuhe und Brille.','Laut Tifoo höchstens ca. 2 dm² behandeln.'),
+ E('rh','Rhodium','Anleitung lesen','Graphit','Anleitung lesen','Anleitung lesen','Anleitung lesen','Sicherheitsdatenblatt vor dem ersten Einsatz lesen.','')
+];
+const TOPICS=[
+ ['Stift und Brush: Grundregeln',[
+  'Werkstück an Minus, Stift an Plus.',
+  'Tampon ganz vollsaugen und ständig bewegen.',
+  'Pro Elektrolyt eigener Tampon. Graphitanoden nach jedem Elektrolyt getrennt spülen.',
+  'Spannung niedrig beginnen und langsam hoch. Der Tifoo-Leitfaden regelt stattdessen nur über den Strom (Spannung auf Maximum).',
+  'Dunkle, verbrannte Stellen bedeuten zu viel Strom.']],
+ ['Schichtfolgen',[
+  'Kupfer oder Messing: Nickel oder Palladium, dann Gold, Silber oder Chrom.',
+  'Silber: Nickel oder Palladium, dann Gold.',
+  'Zink oder Eisen: Nickel, dann Gold, Silber oder Chrom.',
+  'Kunststoff, Harz, Holz, Glas: Leitlack, Kupfer, Nickel oder Palladium, dann Gold, Silber oder Chrom.',
+  'Ohne Sperrschicht wandert Kupfer in dünnes Gold, es wird mit der Zeit rötlich.']],
+ ['Vorbereitung und Ablauf',[
+  '3D-Druck reinigen, Harzteile vollständig waschen und aushärten, glätten.',
+  'Kunststoff: Leitlack dünn und gleichmäßig auftragen, gut trocknen lassen.',
+  'Metall: Schmutz und Rost entfernen, entfetten, Oxide mit passendem Reiniger lösen.',
+  'Mit klarem Wasser spülen, danach nicht mehr mit bloßen Fingern anfassen.',
+  'Draht befestigen, Leitfähigkeit prüfen, erst dann ins Bad.',
+  'Zwischen zwei Elektrolyten immer gründlich spülen.',
+  'Zum Schluss spülen, trocknen, polieren.']],
+ ['Fehlerhilfe',[
+  'Matt, kein Glanz: Strom zu niedrig oder Glanzzusatz verbraucht. Bei Nickel pH prüfen (unter 5).',
+  'Rau oder Pickel: Stromdichte senken, Anode reinigen.',
+  'Schwarz oder verbrannt: Strom zu hoch. Silberbad nicht über 1,5 V.',
+  'Blasen am Teil (Nickel): Spannung senken, bis sie aufhören.',
+  'Blättert ab: besser entfetten und Oxide entfernen, Nickel aktivieren, Silber nicht direkt auf Nickel.',
+  'Nichts scheidet ab: Polung und Kontakt prüfen, Anode reinigen, Tampon tränken.',
+  'Leitlack bleibt lange dunkel: 15–60 min sind normal, bei Graphit bis 2 h.',
+  'Gold Midas trüb oder Bodensatz: Flasche im Wasserbad auf ca. 40 °C, bis es klar ist.',
+  'Gold streifig: Bad rühren oder Teil bewegen, am Ende polieren.',
+  'Chrom dunkel und fleckig: falsche Anode, nur Nickel verwenden.']],
+ ['Sicherheit',[
+  'Immer Schutzbrille, Handschuhe, gute Lüftung. Gefäße abdecken.',
+  'Nie in Getränke- oder Lebensmittelflaschen umfüllen, alles beschriften.',
+  'Elektrolyte nie mischen. Cyanidhaltiges Gold nie mit Säure in Kontakt bringen, auch nicht über nasse Teile aus dem sauren Kupferbad.',
+  'Nicht essen oder trinken am Arbeitsplatz.',
+  'Vor jedem neuen Elektrolyt das Sicherheitsdatenblatt lesen.',
+  'Notfall: 112 oder Giftnotruf, Etikett oder Datenblatt bereithalten.']],
+ ['Entsorgung',[
+  'Nie in Abfluss, Toilette oder Hausmüll.',
+  'Flüssigkeiten getrennt sammeln, am besten in der Originalflasche.',
+  'Zur Schadstoffsammelstelle oder zum Schadstoffmobil. Bei Cyanid vorher fragen, ob es angenommen wird.',
+  'Abfallschlüssel steht in Abschnitt 13 des Sicherheitsdatenblatts.',
+  'Auch Spülwasser der ersten Spülung, benutzte Tampons und Filter mit abgeben.']]
+];
+
+/* ---------- Fehlerhilfe ---------- */
+function problems(s){
+  const bath=s.method==='bad', id=s.el, anlauf=s.bath&&s.bath.ts>0;
+  const list=[
+    ['Matt, kein Glanz', id==='pd'?'Palladium macht selbst keinen Glanz. Den Untergrund vorher polieren.'
+      :'Strom zu niedrig oder Glanzzusatz verbraucht.'+(id==='ni'?' pH prüfen (unter 5).':'')],
+    ['Rau oder Pickel', bath?'Stromdichte senken, Anode reinigen.':'Spannung senken, Stift ständig bewegen, Anode reinigen.'],
+    ['Schwarz oder verbrannt', 'Strom zu hoch.'+(id==='ag'&&bath?' Silberbad nicht über 1,5 V.':'')+(bath?'':' Spannung senken und den Stift ständig bewegen.')],
+    ['Blättert ab', 'Besser entfetten und Oxide entfernen.'+(id==='ni'?' Nickel vorher aktivieren.':'')+(id==='ag'?' Silber nicht direkt auf Nickel.':'')],
+    ['Nichts passiert', 'Polung und Kontakt prüfen (Teil an Minus), Anode reinigen.'+(bath?'':' Tampon ganz tränken.')]
+  ];
+  if(anlauf) list.push(['Leitlack bleibt dunkel','15–60 min sind normal, bei Graphit bis 2 h. Kontakte prüfen.']);
+  if(id==='ni') list.push(['Blasen am Teil','Spannung senken, bis sie aufhören.']);
+  if(id==='aum') list.push(['Elektrolyt trüb oder Bodensatz','Flasche im Wasserbad auf ca. 40 °C, bis er klar ist. Handschuhe tragen.'],['Gold streifig','Teil oder Bad bewegen, am Ende polieren.']);
+  if(id==='cr') list.push(['Dunkel und fleckig','Falsche Anode: nur Nickel verwenden.']);
+  return list;
+}
+
+/* ---------- Timer in der App ---------- */
+let audio=null, lock=null, ringing=null;
+function unlock(){ try{ audio=audio||new (window.AudioContext||window.webkitAudioContext)(); audio.resume(); }catch(e){} }
+function beep(){
+  if(!audio) return;
+  for(let i=0;i<3;i++){ const o=audio.createOscillator(), g=audio.createGain(), t=audio.currentTime+i*0.35;
+    o.frequency.value=880; g.gain.setValueAtTime(0.4,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.28);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t+0.3); }
+}
+async function wake(){
+  const need=state&&Object.values(state.timers).some(t=>t.end>Date.now())||!!ringing;
+  try{
+    if(need&&!lock&&navigator.wakeLock){ lock=await navigator.wakeLock.request('screen'); lock.addEventListener('release',()=>lock=null); }
+    else if(!need&&lock) await lock.release();
+  }catch(e){}
+}
+function stopAlarm(){ ringing=null; $('alarm').hidden=true; wake(); }
+function tick(){
+  if(!state) return;
+  for(const [id,t] of Object.entries(state.timers)){
+    if(t.end<=Date.now()&&!t.rang){ t.rang=true; save(); ringing=id; $('alarmText').textContent='Zeit abgelaufen: '+t.label; $('alarm').hidden=false; }
+  }
+  if(ringing) beep();
+  ticks.forEach(f=>f()); wake();
+}
+const left=ms=>{ const s=Math.ceil(ms/1000), h=Math.floor(s/3600), m=Math.floor(s/60)%60; return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(s%60).padStart(2,'0'); };
+const shortcut=min=>'shortcuts://run-shortcut?name=Galvanik%20Timer&input=text&text='+min;
+function timerUI(id,min,label){
+  const box=el('div'), iphone=el('a','▶ iPhone-Timer '+dur(min),'btn'), app=el('button','▶ In der App'), since=el('small','','since');
+  const first=el('div',undefined,'btns'), count=el('div',undefined,'count'), more=el('div',undefined,'btns');
+  iphone.href=shortcut(min); first.append(iphone,app);
+  const show=()=>{
+    const at=state.started[id];
+    since.textContent=at?`iPhone-Timer gestartet ${clock(at)}, fertig gegen ${clock(at+min*60000)}`:'';
+    const t=state.timers[id]; count.hidden=!t;
+    if(t){ const ms=t.end-Date.now(); count.textContent=ms>0?left(ms):'Fertig'; count.classList.toggle('over',ms<=0); }
+    app.textContent=t?'■ App-Timer stoppen':'▶ In der App';
+  };
+  const extra=()=>{
+    more.textContent='';
+    for(const n of [5,15]){
+      if(state.timers[id]){ const b=el('button','+'+n+' min'); b.onclick=()=>{ unlock(); const t=state.timers[id]; t.end=Math.max(Date.now(),t.end)+n*60000; t.rang=false; if(ringing===id) stopAlarm(); save(); show(); wake(); }; more.appendChild(b); }
+      else { const a=el('a','Extra '+n+' min (iPhone)','btn'); a.href=shortcut(n); more.appendChild(a); }
+    }
+  };
+  iphone.onclick=()=>{ state.started[id]=Date.now(); save(); show(); };
+  app.onclick=()=>{
+    unlock();
+    if(state.timers[id]){ delete state.timers[id]; if(ringing===id) stopAlarm(); }
+    else state.timers[id]={end:Date.now()+min*60000,label,rang:false};
+    save(); show(); extra(); wake();
+  };
+  show(); extra(); ticks.push(show); box.append(first,since,count,more); return box;
+}
+
+/* ---------- Wiegen ---------- */
+const num=v=>{ const x=parseFloat(String(v).replace(',','.')); return Number.isFinite(x)?x:null; };
+const de=(v,d)=>v.toLocaleString('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d});
+function weighUI(i,b){
+  const w=state.weights[i]||(state.weights[i]={a:'',b:'',min:''});
+  const planned=Math.round(b.ts+b.tm);
+  const box=el('div',undefined,'weigh'), out=el('div',undefined,'result');
+  box.appendChild(el('b','Wiegen'));
+  box.appendChild(el('p','Alle Teile zusammen, trocken und ohne Draht.','hint'));
+  const calc=()=>{
+    const a=num(w.a), c=num(w.b), min=num(w.min)??planned;
+    out.textContent='';
+    if(a===null||c===null) return;
+    const gain=c-a;
+    const amin=b.Is*b.ts+b.I*b.tm+(min-planned)*b.I, theo=b.k*amin*60;
+    if(!(gain>0&&theo>0&&b.cm2>0)){ out.textContent='Das Gewicht nachher muss größer sein als vorher.'; return; }
+    const y=gain/theo*100;
+    out.append('Zugenommen: ',el('b',de(gain,2)+' g'),' · Schicht im Mittel ',el('b',de(gain/(b.rho*b.cm2)*1e4,1)+' µm'),' · Stromausbeute ',el('b',de(y,0)+' %'));
+    if(y>110) out.appendChild(el('p','Über 110 % ist kaum möglich: Gewicht, Strom oder Dauer prüfen. War das Teil ganz trocken?','hint'));
+  };
+  for(const [key,text,ph] of [['a','Gewicht vorher (g)',''],['b','Gewicht nachher (g)',''],['min','Tatsächliche Dauer (min)',String(planned)]]){
+    const l=el('label',text), inp=el('input'); inp.type='text'; inp.inputMode='decimal'; inp.value=w[key]; inp.placeholder=ph;
+    inp.oninput=()=>{ w[key]=inp.value; save(); calc(); }; l.appendChild(inp); box.appendChild(l);
+  }
+  box.appendChild(out); calc(); return box;
+}
 function save(){ try{ localStorage.setItem(KEY,JSON.stringify(state)); }catch(e){ $('msg').textContent='Speichern nicht möglich: Haken gehen beim Schließen verloren.'; } }
 const clock=t=>new Date(t).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
 const dur=m=>m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min';
@@ -84,7 +273,7 @@ function progress(){
   $('fill').style.width=(all?done/all*100:0)+'%';
 }
 function render(){
-  const box=$('steps'); box.textContent='';
+  const box=$('steps'); box.textContent=''; ticks=[];
   $('empty').hidden=!!state; $('head').hidden=$('reset').hidden=!state;
   if(!state) return;
   state.plan.steps.forEach((s,i)=>{
@@ -98,15 +287,15 @@ function render(){
       box2.onchange=()=>{ state.done[id]=box2.checked; save(); progress(); };
       body.appendChild(el('span',t.text+(t.min?' · '+dur(t.min):'')));
       const min=Math.round(+t.min);
-      if(min>0){
-        const a=el('a','▶ Timer '+dur(min),'btn timer'); a.href='shortcuts://run-shortcut?name=Galvanik%20Timer&input=text&text='+min;
-        const info=el('small','','since');
-        const show=()=>{ const at=state.started[id]; info.textContent=at?`Gestartet ${clock(at)}, fertig gegen ${clock(at+min*60000)}`:''; };
-        a.onclick=()=>{ state.started[id]=Date.now(); save(); show(); };
-        show(); body.append(a,info);
-      }
+      if(min>0) body.appendChild(timerUI(id,min,t.text));
       row.append(box2,body); c.appendChild(row);
     });
+    if(s.bath) c.appendChild(weighUI(i,s.bath));
+    if(s.el){
+      const help=el('details',undefined,'sub'); help.appendChild(el('summary','Problem?'));
+      for(const [q,a] of problems(s)){ const d=el('details'); d.append(el('summary',q),el('p',a)); help.appendChild(d); }
+      c.appendChild(help);
+    }
     box.appendChild(c);
   });
   progress();
@@ -115,12 +304,37 @@ $('file').onchange=async e=>{
   const f=e.target.files[0]; e.target.value=''; if(!f) return;
   let plan; try{ plan=JSON.parse(await f.text()); }catch(x){ plan=null; }
   if(!valid(plan)){ $('msg').textContent='Das ist keine Ablauf-Datei aus dem Galvanik Rechner.'; return; }
-  if(state&&Object.values(state.done).some(Boolean)&&!confirm('Aktuellen Ablauf samt Haken ersetzen?')) return;
-  state={plan,done:{},started:{}}; $('msg').textContent=''; save(); render(); window.scrollTo(0,0);
+  if(state&&(Object.values(state.done).some(Boolean)||Object.values(state.weights).some(w=>w.a||w.b))&&!confirm('Aktuellen Ablauf samt Haken, Timern und Gewichten ersetzen?')) return;
+  state={plan,done:{},started:{},timers:{},weights:{}}; stopAlarm(); $('msg').textContent=''; save(); render(); window.scrollTo(0,0);
 };
-$('reset').onclick=()=>{ if(confirm('Alle Haken zurücksetzen?')){ state.done={}; state.started={}; save(); render(); } };
-try{ const x=JSON.parse(localStorage.getItem(KEY)); if(x&&valid(x.plan)) state=x; }catch(e){}
+$('reset').onclick=()=>{ if(confirm('Alle Haken zurücksetzen?')){ state.done={}; state.started={}; state.timers={}; stopAlarm(); save(); render(); } };
+try{ const x=JSON.parse(localStorage.getItem(KEY)); if(x&&valid(x.plan)) state={done:{},started:{},timers:{},weights:{},...x}; }catch(e){}
 render();
+if(state&&state.plan.steps.some(s=>s.tasks.some(t=>t.min))&&!state.plan.steps.some(s=>s.el)) $('msg').textContent='Älterer Export: für Wiegen und Fehlerhilfe im Rechner neu exportieren.';
+$('alarmOk').onclick=()=>{ unlock(); stopAlarm(); };
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ lock=null; tick(); } });
+document.addEventListener('click',()=>{ if(audio) audio.resume(); });
+setInterval(tick,1000); tick();
+
+/* ---------- Wiki ---------- */
+for(const e of EL){
+  const d=el('details',undefined,'card'); d.appendChild(el('summary',e.name));
+  d.appendChild(el('div',e.gefahr,e.gefahr.startsWith('GIFTIG')?'warn':'safe'));
+  const dl=el('dl');
+  for(const [l,k] of [['Stift / Brush','stift'],['Anode','anode'],['Bad','bad'],['Geht auf','ok'],['Nicht auf','no'],['Hinweis','info']]) if(e[k]) dl.append(el('dt',l),el('dd',e[k]));
+  d.appendChild(dl); $('wiki').appendChild(d);
+}
+for(const [title,list] of TOPICS){
+  const d=el('details',undefined,'card'); d.appendChild(el('summary',title));
+  const u=el('ul'); list.forEach(x=>u.appendChild(el('li',x))); d.appendChild(u); $('wiki').appendChild(d);
+}
+$('search').oninput=()=>{
+  const words=$('search').value.toLowerCase().split(/\s+/).filter(Boolean);
+  for(const d of $('wiki').children){ d.hidden=!words.every(w=>d.textContent.toLowerCase().includes(w)); d.open=words.length>0&&!d.hidden; }
+};
+for(const [btn,page] of [['tabPlan','pagePlan'],['tabWiki','pageWiki']]) $(btn).onclick=()=>{
+  for(const [b,p] of [['tabPlan','pagePlan'],['tabWiki','pageWiki']]){ $(b).classList.toggle('on',b===btn); $(p).hidden=p!==page; }
+};
 </script>
 </body>
 </html>
