@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Galvanik">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#15171b">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>Galvanik</title>
+<style>
+:root{--bg:#15171b;--panel:#1e2127;--line:#343944;--text:#e8eaed;--muted:#9aa1ac;--acc:#f0a03c}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;font:17px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--text);padding:calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 30px);-webkit-text-size-adjust:100%}
+main{max-width:600px;margin:0 auto}
+h1{font-size:22px;margin:0 0 10px}
+h2{font-size:18px;margin:0 0 8px;color:var(--acc)}
+button,.btn{font:inherit;color:var(--text);background:#2a2e36;border:1px solid var(--line);border-radius:10px;padding:11px 14px;cursor:pointer;text-decoration:none;display:inline-block;text-align:center}
+.primary{background:#4a3718;border-color:var(--acc)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.progress{height:8px;border-radius:8px;background:var(--line);overflow:hidden;margin:6px 0 14px}
+.progress i{display:block;height:100%;background:var(--acc);width:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+.card.done{opacity:.55}
+.task{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.task input{-webkit-appearance:none;appearance:none;flex:none;width:28px;height:28px;margin:0;border:2px solid var(--line);border-radius:8px;background:#121418}
+.task input:checked{background:var(--acc);border-color:var(--acc)}
+.task input:checked::after{content:"✓";display:block;color:#1a1008;font-weight:700;text-align:center;line-height:24px}
+.task div{flex:1;min-width:0}
+.task input:checked+div>span{text-decoration:line-through;color:var(--muted)}
+.timer{margin-top:8px;border-color:var(--acc);width:100%}
+.since{display:block;font-size:14px;color:var(--muted);margin-top:4px}
+ul{margin:0 0 10px;padding-left:18px;color:var(--muted);font-size:15px}
+.warn,.safe{border-radius:10px;padding:9px 11px;margin:8px 0;font-size:15px}
+.warn{border:1px solid #c9552f;background:#3a2019}
+.safe{border:1px solid var(--line);background:#181b20}
+img{display:block;width:140px;max-width:100%;border-radius:10px;margin:8px 0}
+img.big{width:100%}
+.hint{color:var(--muted);font-size:14px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Galvanik Ablauf</h1>
+  <div id="empty">
+    <div class="card">
+      <p>Noch kein Ablauf geladen.</p>
+      <p class="hint">Im Galvanik Rechner auf „Für die Handy-App exportieren“ tippen, die Datei aufs iPhone schicken und hier importieren.</p>
+    </div>
+  </div>
+  <div class="bar">
+    <label class="btn primary">Ablauf importieren<input id="file" type="file" accept=".json,application/json" hidden></label>
+    <button id="reset" hidden>Haken zurücksetzen</button>
+  </div>
+  <p id="msg" class="hint" role="status"></p>
+  <div id="head" hidden><div class="hint" id="count"></div><div class="progress"><i id="fill"></i></div></div>
+  <div id="steps"></div>
+  <details class="card">
+    <summary>Timer einrichten</summary>
+    <p class="hint">Die Timer-Knöpfe brauchen in der App „Kurzbefehle“ einen Kurzbefehl mit dem Namen <b>Galvanik Timer</b>: „Nummern aus Kurzbefehleingabe abrufen“, dann „Timer starten“ in Minuten.</p>
+    <a class="btn" href="shortcuts://run-shortcut?name=Galvanik%20Timer&input=text&text=1">Test: 1 Minute</a>
+  </details>
+</main>
+<script>
+"use strict";
+const KEY='galvanik-app';
+const $=id=>document.getElementById(id);
+const el=(tag,text,cls)=>{ const e=document.createElement(tag); if(text!==undefined) e.textContent=text; if(cls) e.className=cls; return e; };
+let state=null; // {plan, done:{}, started:{}}
+function save(){ try{ localStorage.setItem(KEY,JSON.stringify(state)); }catch(e){ $('msg').textContent='Speichern nicht möglich: Haken gehen beim Schließen verloren.'; } }
+const clock=t=>new Date(t).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
+const dur=m=>m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min';
+
+function valid(p){
+  return p&&p.type==='galvanik-ablauf'&&Array.isArray(p.steps)&&p.steps.every(s=>s&&typeof s.title==='string'&&Array.isArray(s.tasks)&&Array.isArray(s.info)&&Array.isArray(s.warn));
+}
+function progress(){
+  const steps=state.plan.steps; let all=0, done=0;
+  steps.forEach((s,i)=>{ let n=0; s.tasks.forEach((t,j)=>{ all++; if(state.done[i+'-'+j]){ done++; n++; } });
+    $('steps').children[i].classList.toggle('done',s.tasks.length>0&&n===s.tasks.length); });
+  $('count').textContent=`${done} von ${all} erledigt`;
+  $('fill').style.width=(all?done/all*100:0)+'%';
+}
+function render(){
+  const box=$('steps'); box.textContent='';
+  $('empty').hidden=!!state; $('head').hidden=$('reset').hidden=!state;
+  if(!state) return;
+  state.plan.steps.forEach((s,i)=>{
+    const c=el('div',undefined,'card'); c.appendChild(el('h2',s.title));
+    if(s.info.length){ const u=el('ul'); s.info.forEach(l=>u.appendChild(el('li',l))); c.appendChild(u); }
+    if(s.img&&String(s.img).startsWith('data:image/')){ const p=el('img'); p.src=s.img; p.alt='Teile in diesem Bad'; p.onclick=()=>p.classList.toggle('big'); c.appendChild(p); }
+    s.warn.forEach(w=>c.appendChild(el('div',w.t,w.bad?'warn':'safe')));
+    s.tasks.forEach((t,j)=>{
+      const id=i+'-'+j, row=el('div',undefined,'task'), box2=el('input'), body=el('div');
+      box2.type='checkbox'; box2.checked=!!state.done[id]; box2.setAttribute('aria-label','Erledigt: '+t.text);
+      box2.onchange=()=>{ state.done[id]=box2.checked; save(); progress(); };
+      body.appendChild(el('span',t.text+(t.min?' · '+dur(t.min):'')));
+      const min=Math.round(+t.min);
+      if(min>0){
+        const a=el('a','▶ Timer '+dur(min),'btn timer'); a.href='shortcuts://run-shortcut?name=Galvanik%20Timer&input=text&text='+min;
+        const info=el('small','','since');
+        const show=()=>{ const at=state.started[id]; info.textContent=at?`Gestartet ${clock(at)}, fertig gegen ${clock(at+min*60000)}`:''; };
+        a.onclick=()=>{ state.started[id]=Date.now(); save(); show(); };
+        show(); body.append(a,info);
+      }
+      row.append(box2,body); c.appendChild(row);
+    });
+    box.appendChild(c);
+  });
+  progress();
+}
+$('file').onchange=async e=>{
+  const f=e.target.files[0]; e.target.value=''; if(!f) return;
+  let plan; try{ plan=JSON.parse(await f.text()); }catch(x){ plan=null; }
+  if(!valid(plan)){ $('msg').textContent='Das ist keine Ablauf-Datei aus dem Galvanik Rechner.'; return; }
+  if(state&&Object.values(state.done).some(Boolean)&&!confirm('Aktuellen Ablauf samt Haken ersetzen?')) return;
+  state={plan,done:{},started:{}}; $('msg').textContent=''; save(); render(); window.scrollTo(0,0);
+};
+$('reset').onclick=()=>{ if(confirm('Alle Haken zurücksetzen?')){ state.done={}; state.started={}; save(); render(); } };
+try{ const x=JSON.parse(localStorage.getItem(KEY)); if(x&&valid(x.plan)) state=x; }catch(e){}
+render();
+</script>
+</body>
+</html>
