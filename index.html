@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title>Galvanik</title>
 <style>
-:root{--bg:#15171b;--panel:#1e2127;--line:#343944;--text:#e8eaed;--muted:#9aa1ac;--acc:#f0a03c}
+:root{--bg:#15171b;--panel:#1e2127;--line:#343944;--text:#e8eaed;--muted:#9aa1ac;--acc:#b4a7e8}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;font:17px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--text);padding:calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 30px);-webkit-text-size-adjust:100%}
@@ -18,7 +18,7 @@ main{max-width:600px;margin:0 auto}
 h1{font-size:22px;margin:0 0 10px}
 h2{font-size:18px;margin:0 0 8px;color:var(--acc)}
 button,.btn{font:inherit;color:var(--text);background:#2a2e36;border:1px solid var(--line);border-radius:10px;padding:11px 14px;cursor:pointer;text-decoration:none;display:inline-block;text-align:center}
-.primary{background:#4a3718;border-color:var(--acc)}
+.primary{background:#322d4a;border-color:var(--acc)}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 .progress{height:8px;border-radius:8px;background:var(--line);overflow:hidden;margin:6px 0 14px}
 .progress i{display:block;height:100%;background:var(--acc);width:0}
@@ -27,7 +27,7 @@ button,.btn{font:inherit;color:var(--text);background:#2a2e36;border:1px solid v
 .task{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
 .task input{-webkit-appearance:none;appearance:none;flex:none;width:28px;height:28px;margin:0;border:2px solid var(--line);border-radius:8px;background:#121418}
 .task input:checked{background:var(--acc);border-color:var(--acc)}
-.task input:checked::after{content:"✓";display:block;color:#1a1008;font-weight:700;text-align:center;line-height:24px}
+.task input:checked::after{content:"✓";display:block;color:#191430;font-weight:700;text-align:center;line-height:24px}
 .task div{flex:1;min-width:0}
 .task input:checked+div>span{text-decoration:line-through;color:var(--muted)}
 .timer{margin-top:8px;border-color:var(--acc);width:100%}
@@ -42,10 +42,10 @@ img.big{width:100%}
 .tabs{display:flex;gap:8px;margin-bottom:10px}
 #plans{display:flex;gap:8px;overflow-x:auto;padding:2px 0 6px;margin-top:6px}
 #plans button{flex:none;max-width:220px;text-align:left}
-#plans button.on{background:#4a3718;border-color:var(--acc)}
+#plans button.on{background:#322d4a;border-color:var(--acc)}
 #plans span,#plans small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #plans small{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
-.tabs button.on{background:#4a3718;border-color:var(--acc)}
+.tabs button.on{background:#322d4a;border-color:var(--acc)}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .btns>*{flex:1;min-width:120px;font-size:15px;padding:10px}
 .count{font-size:34px;font-weight:700;color:var(--acc);font-variant-numeric:tabular-nums;margin-top:8px}
@@ -62,6 +62,25 @@ dl{margin:8px 0}
 dt{color:var(--muted);font-size:14px}
 dd{margin:0 0 8px}
 #alarm{position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);background:#c9552f;border-radius:14px;padding:14px;z-index:9;display:flex;gap:10px;align-items:center;justify-content:space-between}
+
+/* ===== Gemeinsames Design (in allen Seiten gleich) ===== */
+:root{--bg:#15171b;--panel:#1e2127;--box:#181b20;--field:#121418;--btn:#2a2e36;--line:#343944;--text:#e8eaed;--mut:#9aa1ac;--muted:#9aa1ac;--acc:#b4a7e8;--acc-bg:#322d4a;--acc-ink:#191430}
+body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text);accent-color:var(--acc)}
+button,.btn{font:inherit;color:var(--text);background:var(--btn);border:1px solid var(--line);border-radius:8px;cursor:pointer}
+button:hover,.btn:hover{border-color:var(--acc)}
+button:focus-visible,.btn:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button.on{background:var(--acc-bg);border-color:var(--acc)}
+button.pri,button.main,.primary,#toPlan{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:600}
+button:disabled{opacity:.4;cursor:default}
+select,textarea,input[type=number],input[type=text],input[type=search]{font:inherit;color:var(--text);background:var(--field);border:1px solid var(--line);border-radius:8px}
+select:focus-visible,textarea:focus-visible,input[type=number]:focus-visible,input[type=text]:focus-visible,input[type=search]:focus-visible{outline:2px solid var(--acc);outline-offset:0}
+.legal{font-size:12px;color:var(--mut);white-space:nowrap}.legal a{color:var(--mut);text-decoration:none}.legal a:hover{color:var(--acc);text-decoration:underline}
+.tabs button{background:none;border:0;border-bottom:3px solid transparent;border-radius:0;font-weight:600;color:var(--mut)}
+.tabs button:hover{color:var(--text)}
+.tabs button.on{background:none;color:var(--text);border-bottom-color:var(--acc)}
+.btn,button{border-radius:10px}
+.tabs{gap:0;border-bottom:1px solid var(--line)}.tabs button{flex:1}
+#plans button.on{background:var(--acc-bg);border-color:var(--acc)}
 </style>
 </head>
 <body>
