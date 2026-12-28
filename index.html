@@ -40,6 +40,11 @@ img{display:block;width:140px;max-width:100%;border-radius:10px;margin:8px 0}
 img.big{width:100%}
 .hint{color:var(--muted);font-size:14px}
 .tabs{display:flex;gap:8px;margin-bottom:10px}
+#plans{display:flex;gap:8px;overflow-x:auto;padding:2px 0 6px;margin-top:6px}
+#plans button{flex:none;max-width:220px;text-align:left}
+#plans button.on{background:#4a3718;border-color:var(--acc)}
+#plans span,#plans small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#plans small{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
 .tabs button.on{background:#4a3718;border-color:var(--acc)}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .btns>*{flex:1;min-width:120px;font-size:15px;padding:10px}
@@ -70,9 +75,12 @@ dd{margin:0 0 8px}
       <p class="hint">Im Galvanik Rechner auf „Für die Handy-App exportieren“ tippen, die Datei aufs iPhone schicken und hier importieren.</p>
     </div>
   </div>
+  <div id="plans" aria-label="Gespeicherte Abläufe"></div>
   <div class="bar">
-    <label class="btn primary">Ablauf importieren<input id="file" type="file" accept=".json,application/json" hidden></label>
+    <label class="btn primary">Ablauf importieren<input id="file" type="file" accept=".json,application/json" multiple hidden></label>
+    <button id="rename" hidden>Umbenennen</button>
     <button id="reset" hidden>Haken zurücksetzen</button>
+    <button id="remove" hidden>Ablauf löschen</button>
   </div>
   <p id="msg" class="hint" role="status"></p>
   <div id="head" hidden><div class="hint" id="count"></div><div class="progress"><i id="fill"></i></div></div>
@@ -95,7 +103,8 @@ dd{margin:0 0 8px}
 const KEY='galvanik-app';
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{ const e=document.createElement(tag); if(text!==undefined) e.textContent=text; if(cls) e.className=cls; return e; };
-let state=null; // {plan, done, started, timers, weights}
+let store={plans:[],active:null}; // plans: {id, name, plan, done, started, timers, weights}
+let state=null; // der angezeigte Ablauf
 let ticks=[];
 
 /* ---------- Daten aus dem Rechner ---------- */
@@ -178,7 +187,8 @@ function problems(s){
 }
 
 /* ---------- Timer in der App ---------- */
-let audio=null, lock=null, ringing=null;
+let audio=null, lock=null;
+const ringing=new Map(); // Ablauf-ID|Timer-ID -> Text
 function unlock(){ try{ audio=audio||new (window.AudioContext||window.webkitAudioContext)(); audio.resume(); }catch(e){} }
 function beep(){
   if(!audio) return;
@@ -187,20 +197,20 @@ function beep(){
     o.connect(g).connect(audio.destination); o.start(t); o.stop(t+0.3); }
 }
 async function wake(){
-  const need=state&&Object.values(state.timers).some(t=>t.end>Date.now())||!!ringing;
+  const need=store.plans.some(p=>Object.values(p.timers).some(t=>t.end>Date.now()))||ringing.size>0;
   try{
     if(need&&!lock&&navigator.wakeLock){ lock=await navigator.wakeLock.request('screen'); lock.addEventListener('release',()=>lock=null); }
     else if(!need&&lock) await lock.release();
   }catch(e){}
 }
-function stopAlarm(){ ringing=null; $('alarm').hidden=true; wake(); }
+function showAlarm(){ $('alarm').hidden=!ringing.size; $('alarmText').textContent='Zeit abgelaufen: '+[...ringing.values()].join(' · '); }
+function stopAlarm(key){ if(key) ringing.delete(key); else ringing.clear(); showAlarm(); wake(); }
 function tick(){
-  if(!state) return;
-  for(const [id,t] of Object.entries(state.timers)){
-    if(t.end<=Date.now()&&!t.rang){ t.rang=true; save(); ringing=id; $('alarmText').textContent='Zeit abgelaufen: '+t.label; $('alarm').hidden=false; }
+  for(const p of store.plans) for(const [id,t] of Object.entries(p.timers)){
+    if(t.end<=Date.now()&&!t.rang){ t.rang=true; save(); ringing.set(p.id+'|'+id, p.name+': '+t.label); showAlarm(); }
   }
-  if(ringing) beep();
-  ticks.forEach(f=>f()); wake();
+  if(ringing.size) beep();
+  ticks.forEach(f=>f()); chips(); wake();
 }
 const left=ms=>{ const s=Math.ceil(ms/1000), h=Math.floor(s/3600), m=Math.floor(s/60)%60; return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(s%60).padStart(2,'0'); };
 const shortcut=min=>'shortcuts://run-shortcut?name=Galvanik%20Timer&input=text&text='+min;
@@ -218,14 +228,14 @@ function timerUI(id,min,label){
   const extra=()=>{
     more.textContent='';
     for(const n of [5,15]){
-      if(state.timers[id]){ const b=el('button','+'+n+' min'); b.onclick=()=>{ unlock(); const t=state.timers[id]; t.end=Math.max(Date.now(),t.end)+n*60000; t.rang=false; if(ringing===id) stopAlarm(); save(); show(); wake(); }; more.appendChild(b); }
+      if(state.timers[id]){ const b=el('button','+'+n+' min'); b.onclick=()=>{ unlock(); const t=state.timers[id]; t.end=Math.max(Date.now(),t.end)+n*60000; t.rang=false; stopAlarm(state.id+'|'+id); save(); show(); wake(); }; more.appendChild(b); }
       else { const a=el('a','Extra '+n+' min (iPhone)','btn'); a.href=shortcut(n); more.appendChild(a); }
     }
   };
   iphone.onclick=()=>{ state.started[id]=Date.now(); save(); show(); };
   app.onclick=()=>{
     unlock();
-    if(state.timers[id]){ delete state.timers[id]; if(ringing===id) stopAlarm(); }
+    if(state.timers[id]){ delete state.timers[id]; stopAlarm(state.id+'|'+id); }
     else state.timers[id]={end:Date.now()+min*60000,label,rang:false};
     save(); show(); extra(); wake();
   };
@@ -258,7 +268,7 @@ function weighUI(i,b){
   }
   box.appendChild(out); calc(); return box;
 }
-function save(){ try{ localStorage.setItem(KEY,JSON.stringify(state)); }catch(e){ $('msg').textContent='Speichern nicht möglich: Haken gehen beim Schließen verloren.'; } }
+function save(){ try{ localStorage.setItem(KEY,JSON.stringify(store)); }catch(e){ $('msg').textContent='Speichern nicht möglich: Haken gehen beim Schließen verloren.'; } }
 const clock=t=>new Date(t).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
 const dur=m=>m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min';
 
@@ -271,10 +281,46 @@ function progress(){
     $('steps').children[i].classList.toggle('done',s.tasks.length>0&&n===s.tasks.length); });
   $('count').textContent=`${done} von ${all} erledigt`;
   $('fill').style.width=(all?done/all*100:0)+'%';
+  chips();
+}
+function chips(){
+  const box=$('plans'); box.hidden=!store.plans.length;
+  while(box.children.length>store.plans.length) box.lastChild.remove();
+  store.plans.forEach((p,i)=>{
+    let b=box.children[i];
+    if(!b){ b=el('button'); b.append(el('span'),el('small')); box.appendChild(b); }
+    b.onclick=()=>select(p.id);
+    b.classList.toggle('on',p===state); b.setAttribute('aria-pressed',p===state);
+    let all=0, done=0;
+    p.plan.steps.forEach((s,i)=>s.tasks.forEach((t,j)=>{ all++; if(p.done[i+'-'+j]) done++; }));
+    const run=Object.values(p.timers).map(t=>t.end-Date.now());
+    const open=run.filter(ms=>ms>0);
+    const info=`${done}/${all}`+(open.length?' · ⏱ '+left(Math.min(...open)):run.length?' · ⏱ fertig':'');
+    if(b.firstChild.textContent!==p.name) b.firstChild.textContent=p.name;
+    if(b.lastChild.textContent!==info) b.lastChild.textContent=info;
+  });
+}
+function note(){
+  $('msg').textContent=state&&state.plan.steps.some(s=>s.tasks.some(t=>t.min))&&!state.plan.steps.some(s=>s.el)?'Älterer Export: für Wiegen und Fehlerhilfe im Rechner neu exportieren.':'';
+}
+function select(id){
+  state=store.plans.find(p=>p.id===id)||store.plans[0]||null;
+  store.active=state?state.id:null; save(); note(); render();
+  const on=$('plans').querySelector('.on'); if(on) on.scrollIntoView({block:'nearest',inline:'nearest'});
+}
+const blank=()=>({done:{},started:{},timers:{},weights:{}});
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+function planName(plan){
+  const parts=new Set();
+  plan.steps.forEach(s=>s.info.forEach(l=>{ if(String(l).startsWith('Teile: ')) String(l).slice(7).split(', ').forEach(x=>parts.add(x.replace(/\.(stl|3mf)$/i,''))); }));
+  const list=[...parts], base=list.length?list[0]+(list.length>1?' +'+(list.length-1):''):'Ablauf';
+  let name=base, n=2; while(store.plans.some(p=>p.name===name)) name=base+' ('+(n++)+')';
+  return name;
 }
 function render(){
   const box=$('steps'); box.textContent=''; ticks=[];
-  $('empty').hidden=!!state; $('head').hidden=$('reset').hidden=!state;
+  $('empty').hidden=!!state; $('head').hidden=$('reset').hidden=$('rename').hidden=$('remove').hidden=!state;
+  chips();
   if(!state) return;
   state.plan.steps.forEach((s,i)=>{
     const c=el('div',undefined,'card'); c.appendChild(el('h2',s.title));
@@ -301,16 +347,32 @@ function render(){
   progress();
 }
 $('file').onchange=async e=>{
-  const f=e.target.files[0]; e.target.value=''; if(!f) return;
-  let plan; try{ plan=JSON.parse(await f.text()); }catch(x){ plan=null; }
-  if(!valid(plan)){ $('msg').textContent='Das ist keine Ablauf-Datei aus dem Galvanik Rechner.'; return; }
-  if(state&&(Object.values(state.done).some(Boolean)||Object.values(state.weights).some(w=>w.a||w.b))&&!confirm('Aktuellen Ablauf samt Haken, Timern und Gewichten ersetzen?')) return;
-  state={plan,done:{},started:{},timers:{},weights:{}}; stopAlarm(); $('msg').textContent=''; save(); render(); window.scrollTo(0,0);
+  const files=[...e.target.files]; e.target.value=''; if(!files.length) return;
+  let bad=0, last=null;
+  for(const f of files){
+    let plan; try{ plan=JSON.parse(await f.text()); }catch(x){ plan=null; }
+    if(!valid(plan)){ bad++; continue; }
+    const same=store.plans.find(p=>JSON.stringify(p.plan)===JSON.stringify(plan));
+    if(same&&!confirm(`Diese Datei ist schon als „${same.name}“ gespeichert. Noch einmal hinzufügen?`)){ last=same.id; continue; }
+    const p={id:newId(),name:planName(plan),plan,...blank()};
+    store.plans.push(p); last=p.id;
+  }
+  if(last){ select(last); window.scrollTo(0,0); }
+  if(bad) $('msg').textContent=bad===1&&files.length===1?'Das ist keine Ablauf-Datei aus dem Galvanik Rechner.':bad+' Datei(en) sind keine Ablauf-Datei aus dem Galvanik Rechner.';
 };
-$('reset').onclick=()=>{ if(confirm('Alle Haken zurücksetzen?')){ state.done={}; state.started={}; state.timers={}; stopAlarm(); save(); render(); } };
-try{ const x=JSON.parse(localStorage.getItem(KEY)); if(x&&valid(x.plan)) state={done:{},started:{},timers:{},weights:{},...x}; }catch(e){}
-render();
-if(state&&state.plan.steps.some(s=>s.tasks.some(t=>t.min))&&!state.plan.steps.some(s=>s.el)) $('msg').textContent='Älterer Export: für Wiegen und Fehlerhilfe im Rechner neu exportieren.';
+$('rename').onclick=()=>{ const n=(prompt('Name des Ablaufs',state.name)||'').trim(); if(n){ state.name=n.slice(0,60); save(); chips(); } };
+$('reset').onclick=()=>{ if(confirm(`Alle Haken und Timer von „${state.name}“ zurücksetzen?`)){ for(const id in state.timers) stopAlarm(state.id+'|'+id); state.done={}; state.started={}; state.timers={}; save(); render(); } };
+$('remove').onclick=()=>{
+  if(!confirm(`„${state.name}“ samt Haken, Timern und Gewichten löschen?`)) return;
+  for(const id in state.timers) stopAlarm(state.id+'|'+id);
+  store.plans=store.plans.filter(p=>p!==state); select(null);
+};
+try{
+  const x=JSON.parse(localStorage.getItem(KEY));
+  if(x&&Array.isArray(x.plans)) store={active:x.active,plans:x.plans.filter(p=>p&&valid(p.plan)).map(p=>({...blank(),...p}))};
+  else if(x&&valid(x.plan)) store.plans=[{...blank(),...x,id:newId(),name:planName(x.plan)}]; // alter Stand mit nur einem Ablauf
+}catch(e){}
+select(store.active);
 $('alarmOk').onclick=()=>{ unlock(); stopAlarm(); };
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ lock=null; tick(); } });
 document.addEventListener('click',()=>{ if(audio) audio.resume(); });
